@@ -19,6 +19,7 @@ import {
 } from './notStartedStoryGenerator.ts';
 import { resolveClubName } from '../utils/clubNameResolver.ts';
 import { scheduleStoriesIntoWaves } from './waveCycleScheduler.ts';
+import { formatTeamList, sortTeamsByLeastFeatured } from './teamExposureTracker.ts';
 
 export interface GeneratedPhaseStory {
   id: string;
@@ -700,26 +701,138 @@ export function generateBetweenMatchStories(targetGw?: number): GeneratedPhaseSt
           break;
         }
 
-        // 38. BM_MATCH_BONUS_POINTS
+        // 38. BM_MATCH_BONUS_POINTS (strictly 1 story per finished match: highest BPS player)
         case 'BM_MATCH_BONUS_POINTS': {
-          const topBps = Array.from(playerMap.values())
-            .filter((p) => p.minutes > 0 && p.bps > 0 && finishedClubFixtureMap.has(p.club))
-            .sort((a, b) => b.bps - a.bps || b.points - a.points)
-            .slice(0, 3);
+          interface MatchTopBpsCandidate {
+            matchId: number | string;
+            id: number;
+            name: string;
+            ownershipPct: number;
+            ownersCount: number;
+            minutes: number;
+            bps: number;
+            points: number;
+            club: string;
+            opponent: string;
+          }
 
-          for (const star of topBps) {
-            const fixInfo = finishedClubFixtureMap.get(star.club)!;
+          const perMatchLeaders: MatchTopBpsCandidate[] = [];
+          const coveredMatchPairs = new Set<string>();
+
+          const sortedFinishedMatches = [...cachedMatches].sort(
+            (a, b) => new Date(b.kickoff_time || 0).getTime() - new Date(a.kickoff_time || 0).getTime()
+          );
+
+          for (const m of sortedFinishedMatches) {
+            const homeClub = resolveClubName(m.home_team?.name || m.home_team?.short_name);
+            const awayClub = resolveClubName(m.away_team?.name || m.away_team?.short_name);
+            if (!homeClub || !awayClub) continue;
+            coveredMatchPairs.add([homeClub, awayClub].sort().join('__'));
+
+            const candidates: MatchTopBpsCandidate[] = [];
+            const seenPlayerIds = new Set<number>();
+
+            for (const side of [
+              { list: [...(m.home_lineup || []), ...(m.home_bench || [])], club: homeClub, opp: awayClub },
+              { list: [...(m.away_lineup || []), ...(m.away_bench || [])], club: awayClub, opp: homeClub },
+            ]) {
+              for (const mp of side.list) {
+                const pid = Number(mp?.id);
+                if (!pid || seenPlayerIds.has(pid)) continue;
+                seenPlayerIds.add(pid);
+
+                const info = playerMap.get(pid);
+                const minutes = Number(mp.stats?.minutes ?? info?.minutes ?? 0);
+                const bps = Number(mp.stats?.bps ?? info?.bps ?? 0);
+                const points = Number(mp.stats?.total_points ?? info?.points ?? 0);
+                const name = info?.name || mp.web_name;
+                if (!name || minutes <= 0 || bps <= 0) continue;
+
+                candidates.push({
+                  matchId: m.id ?? `${homeClub}_${awayClub}`,
+                  id: pid,
+                  name,
+                  ownershipPct: info?.ownershipPct ?? 0,
+                  ownersCount: info?.ownersCount ?? 0,
+                  minutes,
+                  bps,
+                  points,
+                  club: side.club,
+                  opponent: side.opp,
+                });
+              }
+            }
+
+            if (candidates.length === 0) continue;
+            candidates.sort(
+              (a, b) =>
+                b.bps - a.bps ||
+                b.points - a.points ||
+                b.ownersCount - a.ownersCount ||
+                b.minutes - a.minutes ||
+                a.id - b.id
+            );
+            perMatchLeaders.push(candidates[0]);
+          }
+
+          // Fallback for any finished fixture missing from cachedMatches
+          const seenFallbackPairs = new Set<string>();
+          for (const f of finishedFixtures) {
+            const homeClub = resolveClubName(f.home_team);
+            const awayClub = resolveClubName(f.away_team);
+            if (!homeClub || !awayClub) continue;
+            const pairKey = [homeClub, awayClub].sort().join('__');
+            if (coveredMatchPairs.has(pairKey) || seenFallbackPairs.has(pairKey)) continue;
+            seenFallbackPairs.add(pairKey);
+
+            const candidates = Array.from(playerMap.values())
+              .filter((p) => p.minutes > 0 && p.bps > 0 && (p.club === homeClub || p.club === awayClub))
+              .map((p) => ({
+                matchId: f.id ?? pairKey,
+                id: p.id,
+                name: p.name,
+                ownershipPct: p.ownershipPct,
+                ownersCount: p.ownersCount,
+                minutes: p.minutes,
+                bps: p.bps,
+                points: p.points,
+                club: p.club,
+                opponent: p.club === homeClub ? awayClub : homeClub,
+              }))
+              .sort(
+                (a, b) =>
+                  b.bps - a.bps ||
+                  b.points - a.points ||
+                  b.ownersCount - a.ownersCount ||
+                  b.minutes - a.minutes ||
+                  a.id - b.id
+              );
+
+            if (candidates.length > 0) {
+              perMatchLeaders.push(candidates[0]);
+            }
+          }
+
+          perMatchLeaders.sort(
+            (a, b) =>
+              b.bps - a.bps ||
+              b.points - a.points ||
+              b.ownersCount - a.ownersCount ||
+              a.id - b.id
+          );
+
+          for (const star of perMatchLeaders) {
             produced.push({
-              id: `${tmpl.id}_${toStorySlug(star.name)}`,
+              id: `${tmpl.id}_m${star.matchId}_${toStorySlug(star.name)}`,
               headlineId: renderTemplate(tmpl.template, {
                 player: star.name,
                 ownership_pct: star.ownershipPct,
                 bps: star.bps,
                 points: star.points,
                 club: star.club,
-                opponent: fixInfo.opponent,
+                opponent: star.opponent,
               }),
-              headlineEn: `[P:${star.name}] ([N:${star.ownershipPct}%]) topped the BPS chart ([N:${star.bps} BPS]) with [N:${star.points} Pts] in [C:${star.club}] vs [C:${fixInfo.opponent}].`,
+              headlineEn: `[P:${star.name}] ([N:${star.ownershipPct}%]) topped the BPS chart ([N:${star.bps} BPS]) with [N:${star.points} Pts] in [C:${star.club}] vs [C:${star.opponent}].`,
               dramaScore: 86,
             });
           }
@@ -1638,7 +1751,11 @@ export function generateBetweenMatchStories(targetGw?: number): GeneratedPhaseSt
           );
 
           const diffStories: {
+            isExclusive: boolean;
             team: string;
+            teamsId: string;
+            teamsEn: string;
+            firstTeam: string;
             pts: number;
             captain: string;
             club: string;
@@ -1653,40 +1770,89 @@ export function generateBetweenMatchStories(targetGw?: number): GeneratedPhaseSt
             if (!fixInfo) continue;
 
             const pickers = standings.filter(
-              (s: any) => s.captain?.id === stat.id || s.captain?.name === stat.name
+              (s: any) =>
+                s.captain?.id === stat.id ||
+                (s.captain?.name === stat.name &&
+                  (!s.captain?.club || resolveClubName(s.captain.club, '') === stat.club))
             );
-            for (const picker of pickers) {
-              const isTc =
-                String(picker.active_chip || '').toLowerCase() === 'tc' ||
-                String(picker.active_chip || '').toLowerCase() === '3xc';
+            if (pickers.length === 0) continue;
+
+            const pickersCount = Number(dc.captain_count ?? pickers.length) || pickers.length || 1;
+            const isExclusive = pickersCount === 1 && pickers.length === 1;
+
+            if (isExclusive) {
+              const picker = pickers[0];
+              const chipLower = String(picker.active_chip || '').toLowerCase();
+              const isTc = chipLower === 'tc' || chipLower === '3xc';
               diffStories.push({
+                isExclusive: true,
                 team: picker.entry_name,
+                teamsId: `[T:${picker.entry_name}]`,
+                teamsEn: `[T:${picker.entry_name}]`,
+                firstTeam: picker.entry_name,
                 pts: stat.points * (isTc ? 3 : 2),
                 captain: stat.name,
                 club: stat.club,
                 opponent: fixInfo.opponent,
-                pickersCount: Number(dc.captain_count ?? pickers.length) || 1,
+                pickersCount: 1,
               });
+            } else {
+              const byPts = new Map<number, string[]>();
+              for (const picker of pickers) {
+                const chipLower = String(picker.active_chip || '').toLowerCase();
+                const isTc = chipLower === 'tc' || chipLower === '3xc';
+                const pts = stat.points * (isTc ? 3 : 2);
+                if (!byPts.has(pts)) byPts.set(pts, []);
+                byPts.get(pts)!.push(picker.entry_name);
+              }
+              for (const [pts, groupNames] of byPts.entries()) {
+                const sortedNames = sortTeamsByLeastFeatured(groupNames);
+                const teamsId = formatTeamList(sortedNames, 'id', false);
+                const teamsEn = formatTeamList(sortedNames, 'en', false);
+                if (!teamsId) continue;
+                diffStories.push({
+                  isExclusive: false,
+                  team: sortedNames[0],
+                  teamsId,
+                  teamsEn,
+                  firstTeam: sortedNames[0],
+                  pts,
+                  captain: stat.name,
+                  club: stat.club,
+                  opponent: fixInfo.opponent,
+                  pickersCount,
+                });
+              }
             }
           }
 
-            diffStories
-            .sort((a, b) => b.pts - a.pts || a.pickersCount - b.pickersCount)
+          diffStories
+            .sort(
+              (a, b) =>
+                b.pts - a.pts ||
+                a.pickersCount - b.pickersCount ||
+                a.captain.localeCompare(b.captain) ||
+                a.firstTeam.localeCompare(b.firstTeam)
+            )
             .slice(0, 3)
             .forEach((ds, idx) => {
-              const cond = ds.pickersCount === 1 ? 'Kapten Eksklusif' : 'Kapten Differential';
+              const cond = ds.isExclusive ? 'Kapten Eksklusif' : 'Kapten Differential';
               const headlineId = renderTemplateBranch(tmpl.template, cond, {
                 team: ds.team,
+                teams: ds.teamsId,
                 pts: ds.pts,
                 captain: ds.captain,
                 club: ds.club,
+                pickers_count: ds.pickersCount,
                 opponent: ds.opponent,
               });
               if (!headlineId) return;
               produced.push({
-                id: `${tmpl.id}_${idx + 1}_${toStorySlug(ds.team)}`,
+                id: `${tmpl.id}_${idx + 1}_${toStorySlug(ds.firstTeam)}`,
                 headlineId,
-                headlineEn: `[T:${ds.team}] collected [N:${ds.pts} Pts] from differential captain [P:${ds.captain}] ([C:${ds.club}]) after facing [C:${ds.opponent}].`,
+                headlineEn: ds.isExclusive
+                  ? `[T:${ds.team}] collected [N:${ds.pts} Pts] from exclusive captain [P:${ds.captain}] ([C:${ds.club}]) after facing [C:${ds.opponent}].`
+                  : `${ds.teamsEn} collected [N:${ds.pts} Pts] from differential captain [P:${ds.captain}] ([C:${ds.club}]), backed by just [N:${ds.pickersCount}] teams after facing [C:${ds.opponent}].`,
                 dramaScore: 88,
               });
             });

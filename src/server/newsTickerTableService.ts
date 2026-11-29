@@ -26,6 +26,9 @@ import {
   getEffectiveLmLineupSurprisePts,
   CycleMeta,
   LM_FALLBACK_NS_TEMPLATE_IDS,
+  BatchCyclePhase,
+  WaveSchedulableStory,
+  selectCycleBatchForPhase,
 } from './waveCycleScheduler.ts';
 import {
   MatchPeriod,
@@ -70,6 +73,15 @@ let lastBuiltGw: number | null = null;
 let lastBuiltPhase: string | null = null;
 let lastBuiltAt = 0;
 
+interface LockedNonLmCycleState {
+  gw: number;
+  phase: BatchCyclePhase;
+  storyIds: string[];
+  createdAtMs: number;
+}
+const NON_LM_CYCLE_LOCK_MAX_AGE_MS = 15 * 60 * 1000;
+let lockedNonLmCycle: LockedNonLmCycleState | null = null;
+
 // Server-side cooldown registry to prevent multi-tab / multi-device duplicate +1 increments within the same cycle
 const lastIncrementByRowKey = new Map<string, number>();
 
@@ -85,6 +97,67 @@ export function clearNewsTickerMemoryCache(): void {
   lastBuiltGw = null;
   lastBuiltPhase = null;
   lastBuiltAt = 0;
+  lockedNonLmCycle = null;
+}
+
+/**
+ * Selects or preserves the active 1-cycle batch for non-Live Match phases
+ * (Not started, Between Match, Provisional, Confirmed).
+ * Mid-cycle background polls keep the exact locked wave order so partial
+ * poin_tayang increments do NOT re-shuffle the batch or skip un-aired items;
+ * a fresh batch is selected via selectCycleBatchForPhase only when the client
+ * completes the cycle (forceRotate=true), GW/phase changes, or cache resets.
+ */
+export function selectStableNonLmCycleBatch<T extends WaveSchedulableStory>(
+  activeRows: T[],
+  phase: BatchCyclePhase,
+  targetGw: number,
+  knownTemplateIds: string[] = [],
+  options?: { forceRotate?: boolean; nowMs?: number }
+): T[] {
+  if (!Array.isArray(activeRows) || activeRows.length === 0) {
+    lockedNonLmCycle = null;
+    return [];
+  }
+
+  const nowMs = typeof options?.nowMs === 'number' && Number.isFinite(options.nowMs)
+    ? options.nowMs
+    : Date.now();
+  const forceRotate = Boolean(options?.forceRotate);
+
+  const canReuseLock = Boolean(
+    !forceRotate &&
+    lockedNonLmCycle &&
+    lockedNonLmCycle.gw === targetGw &&
+    lockedNonLmCycle.phase === phase &&
+    nowMs - lockedNonLmCycle.createdAtMs <= NON_LM_CYCLE_LOCK_MAX_AGE_MS
+  );
+
+  if (canReuseLock && lockedNonLmCycle) {
+    const activeById = new Map<string, T>();
+    for (const row of activeRows) {
+      activeById.set(row.id, row);
+    }
+    const preservedBatch: T[] = [];
+    for (const id of lockedNonLmCycle.storyIds) {
+      const matched = activeById.get(id);
+      if (matched) {
+        preservedBatch.push(matched);
+      }
+    }
+    if (preservedBatch.length > 0) {
+      return preservedBatch;
+    }
+  }
+
+  const nextBatch = selectCycleBatchForPhase(activeRows, phase, targetGw, knownTemplateIds);
+  lockedNonLmCycle = {
+    gw: targetGw,
+    phase,
+    storyIds: nextBatch.map((s) => s.id),
+    createdAtMs: nowMs,
+  };
+  return nextBatch;
 }
 
 function writeNewsTickerTableAtomic(content: string): void {
@@ -2424,7 +2497,7 @@ export function incrementPoinTayang(
   const now = Date.now();
   const cooldownMs = isPhaseActive('Live Match', row.fase)
     ? 45000
-    : Math.max(45000, Math.min(180000, Math.max(10, Number(cycleSizeHint) || 15) * 5000));
+    : Math.max(15000, Math.min(120000, Math.max(4, Number(cycleSizeHint) || 10) * 3500));
 
   const lastTs = lastIncrementByRowKey.get(rowKey) || 0;
   if (now - lastTs < cooldownMs) {

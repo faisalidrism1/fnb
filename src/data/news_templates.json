@@ -273,19 +273,19 @@
     "subcategory": "Differential",
     "title": "Differential Captain",
     "output": "SINGLE-NEWS",
-    "template": "[Kondisi: Kapten Eksklusif (1 Tim)]\n[T:{team}] menjadi satu-satunya tim yang menunjuk [P:{captain}] sebagai kapten.\n\n[Kondisi: Kapten Differential (< 5%)]\n{teams} menunjuk [P:{captain}] sebagai kapten differential dengan total hanya [N:{pickers_count}] pemilih.",
-    "example": "[Kondisi: Kapten Eksklusif (1 Tim)]\n[T:BERCELANA] menjadi satu-satunya tim yang menunjuk [P:B.Fernandes] sebagai kapten.\n\n[Kondisi: Kapten Differential (< 5%)]\n[T:Persigundul] dan [T:Tolyam074] menunjuk [P:B.Fernandes] sebagai kapten differential dengan total hanya [N:2] pemilih.",
-    "code": "// Single News: Pilih kapten terlangka (< 5%), cocokkan tim via captain.id\nconst diffCaptains = getDifferentialCaptains(gw, 0.05);\nif (diffCaptains.length === 0) return null;\n\n// Urutkan kapten terlangka (count terkecil, cost termahal)\nconst topCap = diffCaptains[0];\nconst candidateTeams = sortByLeastFeaturedTeam(getTeamsCaptainPickers(topCap.id, gw));\n\nif (topCap.pickersCount === 1) {\n  return renderTemplate(template.exclusive, {\n    team: candidateTeams[0].name,\n    captain: topCap.name,\n  });\n}\n\nconst teamsStr = formatTeamList(candidateTeams.map(t => t.name));\nreturn renderTemplate(template.differential, {\n  teams: teamsStr,\n  captain: topCap.name,\n  pickers_count: topCap.pickersCount,\n});",
+    "template": "[Kondisi: Kapten Eksklusif (1 Tim)]\n[T:{team}] menjadi satu-satunya tim yang menunjuk [P:{captain}] ([C:{club}]) sebagai kapten.\n\n[Kondisi: Kapten Differential (< 5%)]\n{teams} menunjuk [P:{captain}] ([C:{club}]) sebagai kapten differential.",
+    "example": "[Kondisi: Kapten Eksklusif (1 Tim)]\n[T:Anti Koruptor Laknat] menjadi satu-satunya tim yang menunjuk [P:Palmer] ([C:Chelsea]) sebagai kapten.\n\n[Kondisi: Kapten Differential (< 5%)]\n[T:Persigundul] dan [T:Tolyam074] menunjuk [P:B.Fernandes] ([C:Man Utd]) sebagai kapten differential.",
+    "code": "// Single News: Pilih kapten terlangka (< 5%), cocokkan tim via captain.id\nconst diffCaptains = getDifferentialCaptains(gw, 0.05);\nif (diffCaptains.length === 0) return null;\n\n// Urutkan kapten terlangka (count terkecil, cost termahal)\nconst topCap = diffCaptains[0];\nconst club = resolveClubName(topCap.team_name || topCap.team_short_name);\nconst candidateTeams = sortByLeastFeaturedTeam(getTeamsCaptainPickers(topCap.id, gw));\n\nif (topCap.pickersCount === 1) {\n  return renderTemplate(template.exclusive, {\n    team: candidateTeams[0].name,\n    captain: topCap.name,\n    club,\n  });\n}\n\nconst teamsStr = formatTeamList(candidateTeams.map(t => t.name));\nreturn renderTemplate(template.differential, {\n  teams: teamsStr,\n  captain: topCap.name,\n  club,\n});",
     "sample_data": {
-      "team": "BERCELANA",
+      "team": "Anti Koruptor Laknat",
       "teams": "[T:Persigundul] dan [T:Tolyam074]",
       "captain": "B.Fernandes",
-      "pickers_count": "2"
+      "club": "Man Utd"
     },
     "gw": 10,
     "timestamp": "2026-11-14T16:07:11.938Z",
     "source": "Sys",
-    "updated_at": "2026-11-16T16:33:00.000Z"
+    "updated_at": "2026-11-28T21:58:00.000Z"
   },
   {
     "no": 14,
@@ -1420,20 +1420,22 @@
     "subcategory": "Differential",
     "title": "Differential Captain Return",
     "output": "MULTI-NEWS",
-    "template": "[Kondisi: Kapten Eksklusif (1 Tim)]\n[T:{team}] sebagai satu-satunya tim yang menunjuk [P:{captain}] ([C:{club}]) sebagai kapten membukukan [N:{pts} Poin] usai laga melawan [C:{opponent}].\n\n[Kondisi: Kapten Differential (< 5%)]\n[T:{team}] yang menunjuk [P:{captain}] ([C:{club}]) sebagai kapten differential membukukan [N:{pts} Poin] usai laga melawan [C:{opponent}].",
-    "example": "[Kondisi: Kapten Eksklusif (1 Tim)]\n[T:Garuda FC] sebagai satu-satunya tim yang menunjuk [P:Palmer] ([C:Chelsea]) sebagai kapten membukukan [N:22 Poin] usai laga melawan [C:Arsenal].\n\n[Kondisi: Kapten Differential (< 5%)]\n[T:Garuda FC] yang menunjuk [P:Palmer] ([C:Chelsea]) sebagai kapten differential membukukan [N:22 Poin] usai laga melawan [C:Arsenal].",
-    "code": "// Sorot kapten differential (< 5% atau <= 2 pemilih) yang sudah selesai main dengan >= 8 poin dasar.\nif (cap.isDiff && capClubFinished && capStat.points >= 8) {\n  const cond = cap.pickersCount === 1 ? template.exclusive : template.differential;\n  return renderTemplate(cond, {\n    team: manager.entry_name,\n    pts: capStat.points * (chip === 'TC' ? 3 : 2),\n    captain: capStat.name,\n    club: capStat.club,\n    opponent: fixInfo.opponent,\n  });\n}",
+    "template": "[Kondisi: Kapten Eksklusif (1 Tim)]\n[T:{team}] mengoleksi [N:{pts} Poin] dari Kapten Eksklusif [P:{captain}] ([C:{club}]) usai menghadapi [C:{opponent}].\n\n[Kondisi: Kapten Differential (< 5%)]\n{teams} mengoleksi [N:{pts} Poin] dari kapten differential [P:{captain}] ([C:{club}]) yang hanya dipilih [N:{pickers_count}] tim usai menghadapi [C:{opponent}].",
+    "example": "[Kondisi: Kapten Eksklusif (1 Tim)]\n[T:Prabu Belgeduwelbeh] mengoleksi [N:26 Poin] dari Kapten Eksklusif [P:Gibbs-White] ([C:Nott'm Forest]) usai menghadapi [C:Chelsea].\n\n[Kondisi: Kapten Differential (< 5%)]\n[T:Garuda FC] dan [T:Tolyam074] mengoleksi [N:22 Poin] dari kapten differential [P:Palmer] ([C:Chelsea]) yang hanya dipilih [N:2] tim usai menghadapi [C:Arsenal].",
+    "code": "// Sorot kapten differential (< 5% atau <= 2 pemilih) yang sudah selesai main dengan >= 8 poin dasar.\nif (cap.isDiff && capClubFinished && capStat.points >= 8) {\n  if (cap.pickersCount === 1) {\n    return renderTemplate(template.exclusive, {\n      team: pickers[0].entry_name,\n      pts: capStat.points * (chip === 'TC' ? 3 : 2),\n      captain: capStat.name,\n      club: capStat.club,\n      opponent: fixInfo.opponent,\n    });\n  }\n  const teamsStr = formatTeamList(sortTeamsByLeastFeatured(groupNames), 'id', false);\n  return renderTemplate(template.differential, {\n    teams: teamsStr,\n    pts: capStat.points * (chip === 'TC' ? 3 : 2),\n    captain: capStat.name,\n    club: capStat.club,\n    pickers_count: cap.pickersCount,\n    opponent: fixInfo.opponent,\n  });\n}",
     "sample_data": {
-      "team": "Garuda FC",
+      "team": "Prabu Belgeduwelbeh",
+      "teams": "[T:Garuda FC] dan [T:Tolyam074]",
       "pts": "22",
       "captain": "Palmer",
       "club": "Chelsea",
+      "pickers_count": "2",
       "opponent": "Arsenal"
     },
     "gw": 10,
     "timestamp": "2026-11-15T11:26:23.402Z",
     "source": "Sys",
-    "updated_at": "2026-11-16T17:25:00.000Z"
+    "updated_at": "2026-11-28T21:58:00.000Z"
   },
   {
     "no": 102,
@@ -2442,8 +2444,8 @@
     "subcategory": "Bonus",
     "title": "Bonus Points",
     "output": "SINGLE-NEWS",
-    "template": "[P:{player}] ([C:{club}]) mencatat skor tertinggi [N:{bps} BPS] pada Gameweek [N:{gw}] dan mengunci [N:+3 Poin Bonus] resmi ([N:{points} Poin]) bagi [N:{owners_count}] tim.",
-    "example": "[P:Barry] ([C:Everton]) mencatat skor tertinggi [N:59 BPS] pada Gameweek [N:10] dan mengunci [N:+3 Poin Bonus] resmi ([N:16 Poin]) bagi [N:9] tim.",
+    "template": "[P:{player}] ([C:{club}]) mencatat BPS tertinggi ([N:{bps}]) pada Gameweek [N:{gw}] dan mengunci [N:+3 Poin Bonus] ([N:{points} Poin]) bagi [N:{owners_count}] tim.",
+    "example": "[P:Barry] ([C:Everton]) mencatat BPS tertinggi ([N:59]) pada Gameweek [N:10] dan mengunci [N:+3 Poin Bonus] ([N:16 Poin]) bagi [N:9] tim.",
     "code": "const topBps = getHighestBpsPlayer(gw);\nreturn renderTemplate(template, {\n  player: topBps.name,\n  club: topBps.club,\n  bps: topBps.bps,\n  gw,\n  points: topBps.points,\n  owners_count: topBps.ownersCount,\n});",
     "sample_data": {
       "player": "Barry",

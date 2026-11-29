@@ -1281,7 +1281,13 @@ export function generateConfirmedStories(targetGw?: number): GeneratedConfirmedS
           }
 
           diffStories
-            .sort((a, b) => b.pts - a.pts || a.pickersCount - b.pickersCount)
+            .sort(
+              (a, b) =>
+                b.pts - a.pts ||
+                a.pickersCount - b.pickersCount ||
+                a.captain.localeCompare(b.captain) ||
+                a.team.localeCompare(b.team)
+            )
             .slice(0, 3)
             .forEach((ds, idx) => {
               const cond = ds.pickersCount === 1 ? 'Kapten Eksklusif' : 'Kapten Differential';

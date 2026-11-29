@@ -57,7 +57,8 @@ import {
   getNewsTickerBuiltState,
   checkLiveBetweenMatchPhase,
   ensureLiveMatchesAndCheckPhase,
-  isLiveStatRowForFinishedMatch
+  isLiveStatRowForFinishedMatch,
+  selectStableNonLmCycleBatch
 } from './src/server/newsTickerTableService.ts';
 import {
   syncPulseMatchesForActiveGw,
@@ -96,7 +97,6 @@ import { generateConfirmedStories } from './src/server/confirmedStoryGenerator.t
 import { generateBetweenMatchStories } from './src/server/betweenMatchStoryGenerator.ts';
 import { generateProvisionalStories } from './src/server/provisionalStoryGenerator.ts';
 import {
-  selectCycleBatchForPhase,
   selectLiveMatchCycleBatch,
   BatchCyclePhase,
 } from './src/server/waveCycleScheduler.ts';
@@ -1970,11 +1970,12 @@ app.get('/api/news-ticker/feed', async (req, res) => {
           : isPhaseActive('Provisional', currentPhase)
             ? 'Provisional'
             : 'Confirmed';
-      scheduledStories = selectCycleBatchForPhase(
+      scheduledStories = selectStableNonLmCycleBatch(
         storiesWithMeta,
         batchPhase,
         currentGw,
-        knownPhaseTemplateIds
+        knownPhaseTemplateIds,
+        { forceRotate: force }
       );
     }
 

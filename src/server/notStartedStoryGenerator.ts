@@ -1140,7 +1140,17 @@ export function generateNotStartedStories(targetGw?: number, includeRemainingPoo
                 : s.captain?.name === targetCap.web_name
             );
 
-            if (pickingTeams.length > 0 && targetCap.web_name) {
+            const pDb = targetCap.id != null ? db.players?.[targetCap.id] : undefined;
+            const clubName = resolveClubName(
+              (targetCap as any).team_name ||
+                targetCap.team_short_name ||
+                pDb?.teamName ||
+                pDb?.teamShort ||
+                pickingTeams[0]?.captain?.club,
+              ''
+            );
+
+            if (pickingTeams.length > 0 && targetCap.web_name && clubName) {
               pickingTeams.sort((a: any, b: any) => {
                 const cleanA = (a.entry_name || '').trim();
                 const cleanB = (b.entry_name || '').trim();
@@ -1157,6 +1167,7 @@ export function generateNotStartedStories(targetGw?: number, includeRemainingPoo
                 filledHeadline = renderTemplateBranch(tmpl.template, 'kapten eksklusif', {
                   team: pickingTeams[0].entry_name,
                   captain: targetCap.web_name,
+                  club: clubName,
                 });
               } else {
                 const teamsStr = formatTeamList(pickingTeams.map((t: any) => t.entry_name));
@@ -1164,7 +1175,7 @@ export function generateNotStartedStories(targetGw?: number, includeRemainingPoo
                   filledHeadline = renderTemplateBranch(tmpl.template, 'kapten differential', {
                     teams: teamsStr,
                     captain: targetCap.web_name,
-                    pickers_count: pickersCount,
+                    club: clubName,
                   });
                 }
               }

@@ -560,10 +560,10 @@ return renderTemplate(template.multi, {
     title: 'Differential Captain',
     output: 'SINGLE-NEWS',
     template: `[Kondisi: Kapten Eksklusif (1 Tim)]
-[T:{team}] menjadi satu-satunya tim yang menunjuk [P:{captain}] sebagai kapten.
+[T:{team}] menjadi satu-satunya tim yang menunjuk [P:{captain}] ([C:{club}]) sebagai kapten.
 
 [Kondisi: Kapten Differential (< 5%)]
-{teams} menunjuk [P:{captain}] sebagai kapten differential dengan total hanya [N:{pickers_count}] pemilih.`,
+{teams} menunjuk [P:{captain}] ([C:{club}]) sebagai kapten differential.`,
     example: '',
     code: `// Single News: Pilih kapten terlangka (< 5%), cocokkan tim via captain.id
 const diffCaptains = getDifferentialCaptains(gw, 0.05);
@@ -571,12 +571,14 @@ if (diffCaptains.length === 0) return null;
 
 // Urutkan kapten terlangka (count terkecil, cost termahal)
 const topCap = diffCaptains[0];
+const club = resolveClubName(topCap.team_name || topCap.team_short_name);
 const candidateTeams = sortByLeastFeaturedTeam(getTeamsCaptainPickers(topCap.id, gw));
 
 if (topCap.pickersCount === 1) {
   return renderTemplate(template.exclusive, {
     team: candidateTeams[0].name,
     captain: topCap.name,
+    club,
   });
 }
 
@@ -584,13 +586,13 @@ const teamsStr = formatTeamList(candidateTeams.map(t => t.name));
 return renderTemplate(template.differential, {
   teams: teamsStr,
   captain: topCap.name,
-  pickers_count: topCap.pickersCount,
+  club,
 });`,
     sample_data: {
-      team: 'BERCELANA',
+      team: 'Anti Koruptor Laknat',
       teams: '[T:Persigundul] dan [T:Tolyam074]',
       captain: 'B.Fernandes',
-      pickers_count: '2',
+      club: 'Man Utd',
     },
   },
   {
@@ -2584,27 +2586,39 @@ if (manager.event_transfers_cost > 0 && finishedSignings.length > 0) {
     title: 'Differential Captain Return',
     output: 'MULTI-NEWS',
     template: `[Kondisi: Kapten Eksklusif (1 Tim)]
-[T:{team}] sebagai satu-satunya tim yang menunjuk [P:{captain}] ([C:{club}]) sebagai kapten membukukan [N:{pts} Poin] usai laga melawan [C:{opponent}].
+[T:{team}] mengoleksi [N:{pts} Poin] dari Kapten Eksklusif [P:{captain}] ([C:{club}]) usai menghadapi [C:{opponent}].
 
 [Kondisi: Kapten Differential (< 5%)]
-[T:{team}] yang menunjuk [P:{captain}] ([C:{club}]) sebagai kapten differential membukukan [N:{pts} Poin] usai laga melawan [C:{opponent}].`,
+{teams} mengoleksi [N:{pts} Poin] dari kapten differential [P:{captain}] ([C:{club}]) yang hanya dipilih [N:{pickers_count}] tim usai menghadapi [C:{opponent}].`,
     example: '',
     code: `// Sorot kapten differential (< 5% atau <= 2 pemilih) yang sudah selesai main dengan >= 8 poin dasar.
 if (cap.isDiff && capClubFinished && capStat.points >= 8) {
-  const cond = cap.pickersCount === 1 ? template.exclusive : template.differential;
-  return renderTemplate(cond, {
-    team: manager.entry_name,
+  if (cap.pickersCount === 1) {
+    return renderTemplate(template.exclusive, {
+      team: pickers[0].entry_name,
+      pts: capStat.points * (chip === 'TC' ? 3 : 2),
+      captain: capStat.name,
+      club: capStat.club,
+      opponent: fixInfo.opponent,
+    });
+  }
+  const teamsStr = formatTeamList(sortTeamsByLeastFeatured(groupNames), 'id', false);
+  return renderTemplate(template.differential, {
+    teams: teamsStr,
     pts: capStat.points * (chip === 'TC' ? 3 : 2),
     captain: capStat.name,
     club: capStat.club,
+    pickers_count: cap.pickersCount,
     opponent: fixInfo.opponent,
   });
 }`,
     sample_data: {
-      team: 'Garuda FC',
+      team: 'Prabu Belgeduwelbeh',
+      teams: '[T:Garuda FC] dan [T:Tolyam074]',
       pts: '22',
       captain: 'Palmer',
       club: 'Chelsea',
+      pickers_count: '2',
       opponent: 'Arsenal',
     },
   },
@@ -3995,7 +4009,7 @@ return renderTemplate(template.single, {
     subcategory: 'Bonus',
     title: 'Bonus Points',
     output: 'SINGLE-NEWS',
-    template: `[P:{player}] ([C:{club}]) mencatat skor tertinggi [N:{bps} BPS] pada Gameweek [N:{gw}] dan mengunci [N:+3 Poin Bonus] resmi ([N:{points} Poin]) bagi [N:{owners_count}] tim.`,
+    template: `[P:{player}] ([C:{club}]) mencatat BPS tertinggi ([N:{bps}]) pada Gameweek [N:{gw}] dan mengunci [N:+3 Poin Bonus] ([N:{points} Poin]) bagi [N:{owners_count}] tim.`,
     example: '',
     code: `const topBps = getHighestBpsPlayer(gw);
 return renderTemplate(template, {

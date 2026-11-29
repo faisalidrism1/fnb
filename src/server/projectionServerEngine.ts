@@ -3624,21 +3624,41 @@ export async function getServerScoutManagerAnalysis(
     cachedScoutContext = scoutCtx;
   }
 
-  const { activeManager, activeSquadIds } = resolveManagerAndSquadForScout(
+  const { activeManager } = resolveManagerAndSquadForScout(
     cachedData,
     scoutCtx,
     options.entryId
   );
   const resolvedEntryId = activeManager?.entry_id || 0;
 
-  const { bankBalance, ftAllowance, transfers: managerTransfers, chips: managerChips } =
-    await fetchServerManagerFinances({
-      cachedData,
-      entryId: resolvedEntryId,
-      baseHistoricalGW: scoutCtx.baseHistoricalGW,
-      targetNextGW: scoutCtx.targetNextGW,
-      force,
-    });
+  const {
+    bankBalance: rawBankBalance,
+    ftAllowance,
+    transfers: managerTransfers,
+    chips: managerChips,
+    history: managerHistory,
+  } = await fetchServerManagerFinances({
+    cachedData,
+    entryId: resolvedEntryId,
+    baseHistoricalGW: scoutCtx.baseHistoricalGW,
+    targetNextGW: scoutCtx.targetNextGW,
+    force,
+  });
+
+  const { activeSquadIds, squadSourceGw } = resolveManagerAndSquadForScout(
+    cachedData,
+    scoutCtx,
+    options.entryId,
+    managerChips
+  );
+
+  let bankBalance = rawBankBalance;
+  if (squadSourceGw < scoutCtx.effectiveOwnershipGW && Array.isArray(managerHistory) && managerHistory.length > 0) {
+    const histAtSource = managerHistory.find((h: any) => Number(h?.event) === squadSourceGw);
+    if (histAtSource && histAtSource.bank != null) {
+      bankBalance = Math.max(0, Math.round(Number(histAtSource.bank)) / 10);
+    }
+  }
 
   const sellingPriceById =
     section === 'transfer' || section === 'all'
@@ -3646,7 +3666,7 @@ export async function getServerScoutManagerAnalysis(
           cachedData,
           entryId: resolvedEntryId,
           activeSquadIds,
-          upToGw: scoutCtx.effectiveOwnershipGW,
+          upToGw: squadSourceGw,
           playerPoolById: scoutCtx.playerPoolById,
           transfersFromApi: managerTransfers,
           chipsFromApi: managerChips,
@@ -3659,7 +3679,7 @@ export async function getServerScoutManagerAnalysis(
         .map(([id, sp]) => `${id}:${sp}`)
         .join(',')
     : 'none';
-  const cacheKey = `${coreCtx.epoch.epochKey}:${resolvedEntryId}:${ftAllowance}:${bankBalance}:${section}:${transferMode}:${transferHorizon}:${lang}:${spSig}`;
+  const cacheKey = `${coreCtx.epoch.epochKey}:${resolvedEntryId}:sq${squadSourceGw}:${ftAllowance}:${bankBalance}:${section}:${transferMode}:${transferHorizon}:${lang}:${spSig}`;
   if (!force) {
     const cached = cachedManagerAnalysis.get(cacheKey);
     if (cached) return cached;
@@ -3679,6 +3699,7 @@ export async function getServerScoutManagerAnalysis(
             activeSquadIds,
             ftAllowance,
             lang,
+            chipsFromApi: managerChips,
           })
         : undefined;
 

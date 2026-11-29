@@ -114,17 +114,19 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({
     }
 
     // Multi-tab protection 2: shared same-browser lock so duplicate tabs don't double-POST
+    // Scale lock duration with cycle size so short non-LM cycles (< 8 items) aren't blocked on consecutive passes
+    const cycleSize = Math.max(1, storiesRef.current.length);
+    const lockWindowMs = Math.min(25000, Math.max(4000, cycleSize * 2500));
     const lockKey = `fnb_ticker_aired_lock_${storyId}`;
     const now = Date.now();
     try {
       const prevTs = Number(localStorage.getItem(lockKey) || 0);
-      if (prevTs > 0 && now - prevTs < 25000) {
+      if (prevTs > 0 && now - prevTs < lockWindowMs) {
         return;
       }
       localStorage.setItem(lockKey, String(now));
     } catch {}
 
-    const cycleSize = Math.max(1, storiesRef.current.length);
     const req = fetch('/api/admin/news-ticker/increment-point', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -177,8 +179,9 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({
         });
         if (res.ok) {
           const json = await res.json();
-          // Ignore stale out-of-order responses if a newer request has started
+          // Ignore stale out-of-order responses if a newer request has started or cycle rotation is pending
           if (seq !== fetchSeqRef.current) return;
+          if (!forceRefresh && cycleRefreshPendingRef.current) return;
           if (json.success && Array.isArray(json.data) && isMounted) {
             const incomingPhase = typeof json.gameweekPhase === 'string' ? json.gameweekPhase.trim() : null;
             const parsedGw = Number(json.gameweek ?? leagueData?.current_gw);
@@ -202,9 +205,9 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({
 
     fetchFeed(false);
 
-    // Immediately re-fetch whenever templates are saved in Tabel Editor
+    // Immediately re-fetch & rotate whenever templates are saved in Tabel Editor
     const handleTickerUpdated = () => {
-      fetchFeed(false);
+      fetchFeed(true);
     };
     window.addEventListener('fnb:news-ticker-updated', handleTickerUpdated);
 
@@ -235,24 +238,13 @@ export const NewsTicker: React.FC<NewsTickerProps> = ({
 
 const POOL_IDX_STORAGE_KEY = 'fnb_news_ticker_pool_index';
 
-const getSavedPoolIdx = (): number => {
-  try {
-    const val = sessionStorage.getItem(POOL_IDX_STORAGE_KEY);
-    if (val !== null) {
-      const parsed = parseInt(val, 10);
-      return !isNaN(parsed) && parsed >= 0 ? parsed : 0;
-    }
-  } catch {}
-  return 0;
-};
-
   // DOM refs & Marquee control
   const containerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const currentXRef = useRef<number>(0);
   const isHoveredRef = useRef<boolean>(false);
   const lastTimeRef = useRef<number>(0);
-  const poolIdxRef = useRef<number>(getSavedPoolIdx());
+  const poolIdxRef = useRef<number>(0);
   const nextUidRef = useRef<number>(1);
   const lastAiredP3Ref = useRef<Map<string, { ts: number; text: string }>>(new Map());
   const lastQueuedStoryIdRef = useRef<string | null>(null);
@@ -728,18 +720,18 @@ const getSavedPoolIdx = (): number => {
 
       const currentList = storiesRef.current;
 
-      // Initial load: when we had no stories before
+      // Initial load: always start from index 0 so Batch 1 plays in full wave order without skipping leading stories
       if (currentList.length === 0) {
         storiesRef.current = newStories;
         setStories(newStories);
+        poolIdxRef.current = 0;
+        lastQueuedStoryIdRef.current = null;
         if (isPhaseChanged) {
-          poolIdxRef.current = 0;
           lastAiredP3Ref.current.clear();
-          lastQueuedStoryIdRef.current = null;
-          try {
-            sessionStorage.setItem(POOL_IDX_STORAGE_KEY, '0');
-          } catch {}
         }
+        try {
+          sessionStorage.setItem(POOL_IDX_STORAGE_KEY, '0');
+        } catch {}
         if (track && container) {
           fillTrackInitial();
         }
@@ -837,6 +829,7 @@ const getSavedPoolIdx = (): number => {
           toRemove.push(child);
         }
       }
+      const removedHadCycleEnd = toRemove.some((el) => el.dataset.cycleEnd === '1');
       toRemove.forEach((el) => track.removeChild(el));
 
       const lastRetainedId =
@@ -845,7 +838,9 @@ const getSavedPoolIdx = (): number => {
           : null;
       lastQueuedStoryIdRef.current = lastRetainedId;
 
-      if (isPhaseChanged || isCycleRotation) {
+      const isNonLmBatchShift = !isLiveMatchIncoming && (freshStories.length > 0 || hasRemovals);
+
+      if (isPhaseChanged || isCycleRotation || isNonLmBatchShift) {
         // Clear any stale cycleEnd marker on retained items so they don't re-trigger cycle refresh early
         for (const ac of activeChildren) {
           if (ac.dataset.cycleEnd === '1') {
@@ -856,7 +851,7 @@ const getSavedPoolIdx = (): number => {
         let nextCycleStartIdx = 0;
         if (isPhaseChanged) {
           lastAiredP3Ref.current.clear();
-        } else if (isCycleRotation && newStories.length > activeChildren.length + 1) {
+        } else if ((isCycleRotation || isNonLmBatchShift) && newStories.length > activeChildren.length + 1) {
           // Skip leading stories of the new cycle that are already visibly airing on screen right now
           const activeSigs = new Set(
             activeChildren.map((el) => el.dataset.storySig || el.dataset.storyId || '')
@@ -899,10 +894,12 @@ const getSavedPoolIdx = (): number => {
           poolIdxRef.current = poolIdxRef.current % newStories.length;
         }
 
-        // Inject P1/P2 interrupts right after visible items, transferring cycleEnd marker if present
-        const priorityQueue = [...freshStories, ...updatedStories].slice(0, 14);
+        // Inject P1/P2 interrupts right after visible items (Live Match only; non-LM preserves wave order)
+        const priorityQueue = isLiveMatchIncoming
+          ? [...freshStories, ...updatedStories].slice(0, 14)
+          : [];
         if (priorityQueue.length > 0) {
-          let transferredCycleEnd = false;
+          let transferredCycleEnd = removedHadCycleEnd;
           for (const ac of activeChildren) {
             if (ac.dataset.cycleEnd === '1') {
               delete ac.dataset.cycleEnd;

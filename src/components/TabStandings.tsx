@@ -1045,7 +1045,7 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
                     {t('col_rank')}
                   </th>
                   <th
-                    className="py-2.5 px-2 md:px-4 text-right w-[66px] sm:w-[80px] md:w-[120px] shrink-0 border-b border-purple-900 cursor-pointer hover:bg-purple-950 transition-colors leading-tight"
+                    className="py-2.5 px-2 md:px-4 text-right w-[74px] sm:w-[84px] md:w-[120px] shrink-0 border-b border-purple-900 cursor-pointer hover:bg-purple-950 transition-colors leading-tight"
                     onClick={() => handleGwChampSort('points')}
                     title={t('tooltip_sort_pts')}
                   >
@@ -1070,7 +1070,7 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
                     >
                     <td className="py-2 px-1 sm:px-2 text-center whitespace-nowrap border-b border-slate-200 align-middle">
                       <div className="flex flex-col items-center justify-center gap-0.5">
-                        <span className="inline-flex items-center justify-center font-black text-[11px] sm:text-xs bg-purple-100 text-[#37003c] px-1.5 py-0.5 rounded border border-purple-200/80 leading-none">
+                        <span className="inline-flex items-center justify-center w-[50px] sm:w-[56px] font-black text-[11px] sm:text-xs bg-purple-100 text-[#37003c] py-0.5 rounded border border-purple-200/80 leading-none tabular-nums">
                           GW {item.event}
                         </span>
                         {item.is_finished === false && (
@@ -1135,8 +1135,8 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
                         ))}
                       </div>
                     </td>
-                    <td className="py-2 px-2 text-right whitespace-nowrap border-b border-slate-200 align-middle">
-                      <span className="inline-flex items-center justify-center font-bold text-xs text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded whitespace-nowrap">
+                    <td className="py-2 px-1.5 sm:px-2 text-right whitespace-nowrap border-b border-slate-200 align-middle">
+                      <span className="inline-flex items-center justify-center w-[60px] sm:w-[64px] font-bold text-xs text-emerald-700 bg-emerald-50 border border-emerald-200/80 py-0.5 rounded whitespace-nowrap tabular-nums">
                         {item.points} pts
                       </span>
                     </td>
@@ -1197,7 +1197,7 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
                       >
                         {/* Current Rank di Kolom Paling Kiri */}
                         <td className="py-2 px-1 text-center whitespace-nowrap align-middle border-b border-slate-100">
-                          <span className="font-black text-xs text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200/80 inline-flex items-center justify-center min-w-[24px]">
+                          <span className="font-black text-xs text-slate-800 bg-slate-100 w-[34px] sm:w-[38px] py-0.5 rounded border border-slate-200/80 inline-flex items-center justify-center tabular-nums">
                             {lead.current_rank}
                           </span>
                         </td>
@@ -1243,7 +1243,7 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
                                   className="inline-flex flex-col items-center justify-center shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform"
                                   title={t('tooltip_open_team_gw', { gw })}
                                 >
-                                  <span className="bg-[#37003c] text-[#00ff87] hover:bg-purple-950 text-[9.5px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap leading-none border border-purple-800/40">
+                                  <span className="inline-flex items-center justify-center w-[40px] sm:w-[44px] bg-[#37003c] text-[#00ff87] hover:bg-purple-950 text-[9.5px] sm:text-[10px] font-bold py-0.5 rounded shrink-0 whitespace-nowrap leading-none border border-purple-800/40 tabular-nums">
                                     GW{gw}
                                   </span>
                                   {isGwLive && (

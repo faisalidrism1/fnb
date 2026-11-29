@@ -463,7 +463,11 @@ export function selectCycleBatchForPhase<T extends WaveSchedulableStory>(
       } else if (parentId === 'NS_LINEUP_SURPRISE_BENCHED') {
         surpriseLineupStories.push(row);
       } else if (NS_SINGLE_IDS.has(parentId) || NS_SINGLE_IDS.has(row.id)) {
-        byId.set(parentId, row);
+        if (!byId.has(parentId)) {
+          byId.set(parentId, row);
+        } else {
+          surpriseLineupStories.push(row);
+        }
       } else {
         surpriseLineupStories.push(row);
       }

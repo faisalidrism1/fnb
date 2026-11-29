@@ -945,16 +945,18 @@ export function computeServerCaptainAndDifferentialPicks(
 export function resolveManagerAndSquadForScout(
   cachedData: TransformedLeagueData,
   ctx: ServerScoutRuntimeContext,
-  requestedEntryId?: number
+  requestedEntryId?: number,
+  chipsFromApi?: any[]
 ): {
   activeManager: StandingsRow | null;
   activeSquadIds: number[];
+  squadSourceGw: number;
 } {
   const standingsList = [...(cachedData.standings?.[ctx.effectiveStandingsGW] || [])].sort(
     (a, b) => (a.rank || 0) - (b.rank || 0) || a.entry_id - b.entry_id
   );
   if (standingsList.length === 0) {
-    return { activeManager: null, activeSquadIds: [] };
+    return { activeManager: null, activeSquadIds: [], squadSourceGw: ctx.effectiveOwnershipGW };
   }
 
   let activeManager: StandingsRow | null = null;
@@ -965,23 +967,64 @@ export function resolveManagerAndSquadForScout(
     activeManager = standingsList[0] || null;
   }
   if (!activeManager) {
-    return { activeManager: null, activeSquadIds: [] };
+    return { activeManager: null, activeSquadIds: [], squadSourceGw: ctx.effectiveOwnershipGW };
   }
 
-  const ownershipList = cachedData.ownership_players?.[ctx.effectiveOwnershipGW] || [];
-  const matched: Array<{ id: number; posInSquad: number }> = [];
-  for (const p of ownershipList) {
-    if (!Array.isArray(p.owners)) continue;
-    const owner = p.owners.find((o) => o.entry_id === activeManager!.entry_id);
-    if (owner) {
-      matched.push({ id: p.id, posInSquad: owner.position_in_squad });
+  const entryId = activeManager.entry_id;
+  const chipRow = cachedData.all_chips_used?.find((c) => c.entry_id === entryId);
+  const didPlayFreeHitAtGw = (gw: number): boolean => {
+    if (gw <= 0) return false;
+    const stRow = cachedData.standings?.[gw]?.find((r) => r.entry_id === entryId);
+    const activeChipNm = String(stRow?.active_chip || '').trim().toLowerCase();
+    if (activeChipNm === 'fh' || activeChipNm.includes('free')) return true;
+    if (chipRow?.fh1?.gw === gw || chipRow?.fh2?.gw === gw) return true;
+    for (const c of chipsFromApi || []) {
+      const nm = String(c?.name || '').trim().toLowerCase();
+      if (Number(c?.event) === gw && (nm === 'fh' || nm.includes('free'))) return true;
+    }
+    return false;
+  };
+
+  const getSquadAtGw = (gw: number): Array<{ id: number; posInSquad: number }> => {
+    const list = cachedData.ownership_players?.[gw] || [];
+    const matched: Array<{ id: number; posInSquad: number }> = [];
+    for (const p of list) {
+      if (!Array.isArray(p.owners)) continue;
+      const owner = p.owners.find((o) => o.entry_id === entryId);
+      if (owner) {
+        matched.push({ id: p.id, posInSquad: owner.position_in_squad });
+      }
+    }
+    matched.sort((a, b) => a.posInSquad - b.posInSquad || a.id - b.id);
+    return matched;
+  };
+
+  // When targetNextGW has moved past effectiveOwnershipGW (e.g. GW12 PV/CF targeting GW13),
+  // a Free Hit squad from GW12 expires after GW12 and reverts to the latest prior non-FH squad (e.g. GW11).
+  let squadSourceGw = ctx.effectiveOwnershipGW;
+  if (ctx.targetNextGW > squadSourceGw) {
+    while (squadSourceGw > 1 && didPlayFreeHitAtGw(squadSourceGw)) {
+      let prevGw = squadSourceGw - 1;
+      let prevSquad: Array<{ id: number; posInSquad: number }> = [];
+      while (prevGw >= 1) {
+        prevSquad = getSquadAtGw(prevGw);
+        if (prevSquad.length > 0) break;
+        prevGw--;
+      }
+      if (prevGw >= 1 && prevSquad.length > 0) {
+        squadSourceGw = prevGw;
+      } else {
+        break;
+      }
     }
   }
-  matched.sort((a, b) => a.posInSquad - b.posInSquad || a.id - b.id);
+
+  const matched = getSquadAtGw(squadSourceGw);
 
   return {
     activeManager,
     activeSquadIds: matched.map((m) => m.id),
+    squadSourceGw,
   };
 }
 
@@ -1037,12 +1080,12 @@ export async function fetchServerManagerFinances(params: {
   baseHistoricalGW: number;
   targetNextGW?: number;
   force?: boolean;
-}): Promise<{ bankBalance: number; ftAllowance: number; transfers: any[]; chips: any[] }> {
+}): Promise<{ bankBalance: number; ftAllowance: number; transfers: any[]; chips: any[]; history: any[] }> {
   const { cachedData, entryId, baseHistoricalGW, targetNextGW, force = false } = params;
   const dbFt = computeDbEstimatedFtAllowance(cachedData, entryId, baseHistoricalGW, targetNextGW);
 
   if (!Number.isInteger(entryId) || entryId <= 0 || entryId >= 100_000_000) {
-    return { bankBalance: 0, ftAllowance: dbFt, transfers: [], chips: [] };
+    return { bankBalance: 0, ftAllowance: dbFt, transfers: [], chips: [], history: [] };
   }
 
   const now = Date.now();
@@ -1086,12 +1129,12 @@ export async function fetchServerManagerFinances(params: {
   }
 
   if (!detail) {
-    return { bankBalance: 0, ftAllowance: dbFt, transfers: [], chips: [] };
+    return { bankBalance: 0, ftAllowance: dbFt, transfers: [], chips: [], history: [] };
   }
 
   const history = [...detail.history].sort((a: any, b: any) => Number(a.event || 0) - Number(b.event || 0));
   if (history.length === 0) {
-    return { bankBalance: detail.bank, ftAllowance: dbFt, transfers: detail.transfers, chips: detail.chips };
+    return { bankBalance: detail.bank, ftAllowance: dbFt, transfers: detail.transfers, chips: detail.chips, history: [] };
   }
 
   const maxPreTarget = targetNextGW !== undefined ? Math.max(0, targetNextGW - 1) : baseHistoricalGW;
@@ -1128,6 +1171,7 @@ export async function fetchServerManagerFinances(params: {
     ftAllowance: ft,
     transfers: detail.transfers,
     chips: detail.chips,
+    history,
   };
 }
 
@@ -1239,6 +1283,7 @@ export async function resolveManagerSellingPrices(params: {
     let lastIn: NormTransfer | null = null;
     let lastOut: NormTransfer | null = null;
     for (const tr of rawTransfers) {
+      if (fhGwsSet.has(tr.event)) continue;
       if (tr.inId === playerId) lastIn = tr;
       if (tr.outId === playerId) lastOut = tr;
     }
@@ -1433,8 +1478,9 @@ export function computeServerChipsAnalysis(params: {
   activeSquadIds: number[];
   ftAllowance: number;
   lang: 'id' | 'en';
+  chipsFromApi?: any[];
 }): ServerScoutChipsAnalysis {
-  const { cachedData, ctx, scoutPayload, activeManager, activeSquadIds, ftAllowance, lang } = params;
+  const { cachedData, ctx, scoutPayload, activeManager, activeSquadIds, ftAllowance, lang, chipsFromApi } = params;
   const isId = lang !== 'en';
   const { targetNextGW, effectiveStandingsGW, playerPoolById, policy } = ctx;
 
@@ -1447,16 +1493,32 @@ export function computeServerChipsAnalysis(params: {
     : undefined;
 
   const resolveFallbackActiveChip = (
-    chipKeyword: string,
+    chipAliases: string[],
     currentUsed: { gw: number; points: number } | null | undefined
   ) => {
     if (currentUsed && currentUsed.gw <= targetNextGW) {
       return currentUsed.gw < targetNextGW ? currentUsed : { gw: currentUsed.gw, points: 0 };
     }
+    if (activeManager && Array.isArray(chipsFromApi)) {
+      const apiMatch = chipsFromApi.find((c: any) => {
+        const ev = Number(c?.event || 0);
+        const nm = String(c?.name || '').trim().toLowerCase();
+        const inHalf = isSecondHalf ? ev >= 20 : ev >= 1 && ev < 20;
+        return inHalf && ev <= targetNextGW && chipAliases.some((a) => nm === a || nm.includes(a));
+      });
+      if (apiMatch) {
+        const ev = Number(apiMatch.event);
+        const stAtEv = cachedData.standings?.[ev]?.find((r) => r.entry_id === activeManager.entry_id);
+        return {
+          gw: ev,
+          points: ev < targetNextGW ? stAtEv?.event_points || 0 : 0,
+        };
+      }
+    }
     if (!activeManager || effectiveStandingsGW > targetNextGW) return null;
     const standingInHalf = isSecondHalf ? effectiveStandingsGW >= 20 : effectiveStandingsGW < 20;
-    const activeChipName = (activeManager.active_chip || '').toLowerCase();
-    if (standingInHalf && activeChipName.includes(chipKeyword)) {
+    const activeChipName = (activeManager.active_chip || '').trim().toLowerCase();
+    if (standingInHalf && chipAliases.some((a) => activeChipName === a || activeChipName.includes(a))) {
       return {
         gw: effectiveStandingsGW,
         points: effectiveStandingsGW < targetNextGW ? activeManager.event_points || 0 : 0,
@@ -1465,10 +1527,10 @@ export function computeServerChipsAnalysis(params: {
     return null;
   };
 
-  const wcUsed = resolveFallbackActiveChip('wildcard', isSecondHalf ? chipRow?.wc2 : chipRow?.wc1);
-  const tcUsed = resolveFallbackActiveChip('3xc', isSecondHalf ? chipRow?.tc2 : chipRow?.tc1);
-  const bbUsed = resolveFallbackActiveChip('bboost', isSecondHalf ? chipRow?.bb2 : chipRow?.bb1);
-  const fhUsed = resolveFallbackActiveChip('freehit', isSecondHalf ? chipRow?.fh2 : chipRow?.fh1);
+  const wcUsed = resolveFallbackActiveChip(['wildcard', 'wc'], isSecondHalf ? chipRow?.wc2 : chipRow?.wc1);
+  const tcUsed = resolveFallbackActiveChip(['3xc', 'tc'], isSecondHalf ? chipRow?.tc2 : chipRow?.tc1);
+  const bbUsed = resolveFallbackActiveChip(['bboost', 'bb'], isSecondHalf ? chipRow?.bb2 : chipRow?.bb1);
+  const fhUsed = resolveFallbackActiveChip(['freehit', 'fh'], isSecondHalf ? chipRow?.fh2 : chipRow?.fh1);
 
   const chipSet: ScoutChipStatusItem[] = [
     { key: 'WC', name: 'Wildcard', short: isSecondHalf ? 'WC2' : 'WC1', used: wcUsed },
